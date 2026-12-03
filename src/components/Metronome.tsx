@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import {
+  clampIntervalSeconds,
   DEFAULT_BEAT_SOUNDS,
+  DEFAULT_INTERVAL_MUTE_SECONDS,
   DEFAULT_METRONOME_BPM,
+  MAX_INTERVAL_MUTE_SECONDS,
   MetronomePlayer,
+  MIN_INTERVAL_MUTE_SECONDS,
   type BeatSound,
   type BeatSounds,
+  type IntervalMuteState,
 } from '../audio/metronomePlayer'
 import { MAX_BPM, MIN_BPM } from '../domain/rhythm'
 
@@ -38,15 +43,46 @@ export function Metronome({ onHome }: { onHome: () => void }) {
   const [playing, setPlaying] = useState(false)
   const [activeBeat, setActiveBeat] = useState<number>()
   const [audioError, setAudioError] = useState(false)
+  const [intervalMuteEnabled, setIntervalMuteEnabled] = useState(false)
+  const [intervalSeconds, setIntervalSeconds] = useState(DEFAULT_INTERVAL_MUTE_SECONDS)
+  const [intervalSecondsInput, setIntervalSecondsInput] = useState(String(DEFAULT_INTERVAL_MUTE_SECONDS))
+  const [intervalState, setIntervalState] = useState<IntervalMuteState>()
 
   useEffect(() => {
-    player.setSettings(bpm, sounds)
-  }, [bpm, player, sounds])
+    player.setSettings(bpm, sounds, {
+      enabled: intervalMuteEnabled,
+      seconds: intervalSeconds,
+    })
+  }, [bpm, intervalMuteEnabled, intervalSeconds, player, sounds])
 
   useEffect(() => () => player.stop(), [player])
 
   const changeBpm = (change: number) => {
     setBpm((current) => Math.min(MAX_BPM, Math.max(MIN_BPM, current + change)))
+  }
+
+  const changeIntervalSeconds = (change: number) => {
+    setIntervalSeconds((current) => {
+      const next = clampIntervalSeconds(current + change)
+      setIntervalSecondsInput(String(next))
+      return next
+    })
+  }
+
+  const handleIntervalInputChange = (rawValue: string) => {
+    setIntervalSecondsInput(rawValue)
+    if (rawValue.trim() === '') return
+    const parsed = Number(rawValue)
+    if (Number.isFinite(parsed) && parsed >= MIN_INTERVAL_MUTE_SECONDS && parsed <= MAX_INTERVAL_MUTE_SECONDS) {
+      setIntervalSeconds(Math.round(parsed))
+    }
+  }
+
+  const commitIntervalInput = () => {
+    const parsed = intervalSecondsInput.trim() === '' ? intervalSeconds : Number(intervalSecondsInput)
+    const clamped = clampIntervalSeconds(parsed)
+    setIntervalSeconds(clamped)
+    setIntervalSecondsInput(String(clamped))
   }
 
   const changeBeatSound = (index: number) => {
@@ -62,14 +98,17 @@ export function Metronome({ onHome }: { onHome: () => void }) {
       player.stop()
       setPlaying(false)
       setActiveBeat(undefined)
+      setIntervalState(undefined)
       return
     }
     setAudioError(false)
     setPlaying(true)
     try {
-      await player.start(setActiveBeat)
+      await player.start(setActiveBeat, setIntervalState)
     } catch {
       setPlaying(false)
+      setActiveBeat(undefined)
+      setIntervalState(undefined)
       setAudioError(true)
     }
   }
@@ -100,11 +139,11 @@ export function Metronome({ onHome }: { onHome: () => void }) {
           <div className="grid grid-cols-4 gap-2 sm:gap-3">
             {sounds.map((sound, index) => (
               <button
-                className={`grid min-h-19 touch-manipulation place-content-center gap-1 rounded-xl border text-center ${
+                className={`grid min-h-19 touch-manipulation place-content-center gap-1 rounded-xl border text-center transition-opacity ${
                   activeBeat === index
                     ? 'border-accent-dark bg-accent-dark text-white'
                     : BEAT_SOUND_STYLES[sound]
-                }`}
+                } ${intervalState?.phase === 'muted' ? 'opacity-60' : ''}`}
                 type="button"
                 key={index}
                 aria-label={`第 ${index + 1} 拍，${BEAT_SOUND_LABELS[sound]}`}
@@ -116,6 +155,90 @@ export function Metronome({ onHome }: { onHome: () => void }) {
               </button>
             ))}
           </div>
+        </section>
+
+        <section className="mt-6 border-t border-border pt-5" aria-labelledby="interval-mute-title">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-ink" id="interval-mute-title">間歇靜音</h2>
+              <p className="mt-0.5 text-xs text-muted">
+                {intervalMuteEnabled
+                  ? `每 ${intervalSeconds} 秒交替播放聲音與靜音`
+                  : '定時暫停節拍聲，訓練心中保持穩定速度'}
+              </p>
+            </div>
+            <button
+              className={`inline-flex min-h-11 min-w-18 shrink-0 touch-manipulation items-center justify-center rounded-full border px-3.5 text-sm font-bold transition-colors ${
+                intervalMuteEnabled
+                  ? 'border-accent-dark bg-accent-dark text-white'
+                  : 'border-border bg-paper-light text-muted'
+              }`}
+              type="button"
+              role="switch"
+              aria-checked={intervalMuteEnabled}
+              aria-labelledby="interval-mute-title"
+              onClick={() => setIntervalMuteEnabled((enabled) => !enabled)}
+            >
+              {intervalMuteEnabled ? '開啟' : '關閉'}
+            </button>
+          </div>
+
+          {intervalMuteEnabled && (
+            <div className="mt-4 grid gap-3 rounded-xl border border-border bg-paper-light/70 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-sm font-medium text-ink" htmlFor="interval-mute-seconds">間隔秒數</label>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    className="grid size-11 touch-manipulation place-items-center rounded-lg border border-border bg-white text-lg font-semibold text-accent-dark active:bg-accent/10 disabled:cursor-default disabled:opacity-40"
+                    type="button"
+                    disabled={intervalSeconds <= MIN_INTERVAL_MUTE_SECONDS}
+                    aria-label="減少間隔秒數"
+                    onClick={() => changeIntervalSeconds(-1)}
+                  >
+                    <span aria-hidden="true">−</span>
+                  </button>
+                  <div className="flex items-center gap-1 rounded-lg border border-border bg-white px-2.5 py-1.5">
+                    <input
+                      id="interval-mute-seconds"
+                      className="w-12 appearance-none border-0 bg-transparent text-center font-mono text-base font-bold text-ink tabular-nums outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                      type="number"
+                      inputMode="numeric"
+                      min={MIN_INTERVAL_MUTE_SECONDS}
+                      max={MAX_INTERVAL_MUTE_SECONDS}
+                      value={intervalSecondsInput}
+                      onChange={(event) => handleIntervalInputChange(event.target.value)}
+                      onBlur={commitIntervalInput}
+                    />
+                    <span className="text-sm text-muted">秒</span>
+                  </div>
+                  <button
+                    className="grid size-11 touch-manipulation place-items-center rounded-lg border border-border bg-white text-lg font-semibold text-accent-dark active:bg-accent/10 disabled:cursor-default disabled:opacity-40"
+                    type="button"
+                    disabled={intervalSeconds >= MAX_INTERVAL_MUTE_SECONDS}
+                    aria-label="增加間隔秒數"
+                    onClick={() => changeIntervalSeconds(1)}
+                  >
+                    <span aria-hidden="true">+</span>
+                  </button>
+                </div>
+              </div>
+
+              {playing && intervalState && (
+                <div
+                  className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm font-semibold ${
+                    intervalState.phase === 'muted'
+                      ? 'border-dashed border-border bg-white/60 text-muted'
+                      : 'border-accent/30 bg-accent/10 text-accent-dark'
+                  }`}
+                >
+                  <span>{intervalState.phase === 'muted' ? '靜音中（節拍持續運行）' : '播放聲音中'}</span>
+                  <span className="font-mono tabular-nums">
+                    {intervalState.remainingSeconds} 秒後{intervalState.phase === 'muted' ? '恢復聲音' : '靜音'}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
         </section>
 
         <button

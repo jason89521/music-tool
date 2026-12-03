@@ -73,7 +73,7 @@ export default function App() {
                 <span className="grid size-16 place-items-center rounded-[18px] bg-accent font-mono text-[1.25rem] font-bold text-white" aria-hidden="true">4/4</span>
                 <span>
                   <strong className="mb-1 block text-xl">節拍器</strong>
-                  <small className="block text-[#6b6c70]">自訂每拍聲音與速度</small>
+                  <small className="block text-[#6b6c70]">自訂每拍聲音、速度與間歇靜音</small>
                 </span>
                 <span aria-hidden="true">→</span>
               </button>
